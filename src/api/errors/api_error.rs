@@ -3,7 +3,7 @@ use std::fmt::{Display, Formatter};
 use actix_web::{HttpResponse, ResponseError, http::StatusCode};
 use serde::Serialize;
 
-use crate::domain::errors::domain_error::DomainError;
+use crate::domain::errors::{domain_error::DomainError, repository_error::RepositoryError};
 
 #[derive(Debug, Serialize)]
 pub struct ErrorResponse {
@@ -141,5 +141,10 @@ impl From<DomainError> for ApiError {
             | DomainError::TransactionTimeout
             | DomainError::SerializationFailure => Self::Internal(error.to_string()),
         }
+    }
+}
+impl From<RepositoryError> for ApiError {
+    fn from(err: RepositoryError) -> Self {
+        ApiError::from(DomainError::from(err))
     }
 }
