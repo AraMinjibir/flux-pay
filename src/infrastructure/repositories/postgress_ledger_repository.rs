@@ -1,21 +1,44 @@
+use std::str::FromStr;
+
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::domain::{
     errors::repository_error::{RepositoryError, map_sqlx_error},
-    ledger::{account_codes, journal::JournalDraft, posting_plan::PostingPlan},
+    ledger::{
+        account::signed_balance,
+        account_codes,
+        entry_direction::EntryDirection,
+        journal::JournalDraft,
+        journal_view::{JournalLine, JournalView, group_journal_lines},
+        posting_plan::PostingPlan,
+    },
     payment::provider::PaymentProvider,
     shared::currency::Currency,
 };
-
+pub struct PostgresLedgerRepository {
+    pool: PgPool,
+}
+#[derive(Debug, Clone)]
+pub struct AccountBalanceView {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub account_type: String,
+    pub normal_balance: String,
+    pub currency: String,
+    pub owner_type: String,
+    pub owner_id: Option<Uuid>,
+    pub parent_account_id: Option<Uuid>,
+    pub is_postable: bool,
+    pub total_debits: i64,
+    pub total_credits: i64,
+    pub balance: i64,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PostedJournal {
     pub journal_id: Uuid,
     pub replayed: bool,
-}
-
-pub struct PostgresLedgerRepository {
-    pool: PgPool,
 }
 
 impl PostgresLedgerRepository {
@@ -266,5 +289,122 @@ impl PostgresLedgerRepository {
             journal_id,
             replayed: false,
         })
+    }
+    pub async fn list_account_balances(&self) -> Result<Vec<AccountBalanceView>, RepositoryError> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT
+                a.id,
+                a.code,
+                a.name,
+                a.account_type,
+                a.normal_balance,
+                a.currency,
+                a.owner_type,
+                a.owner_id,
+                a.parent_account_id,
+                a.is_postable,
+                CASE WHEN a.is_postable
+                     THEN b.total_debits
+                     ELSE COALESCE(SUM(cb.total_debits), 0)::bigint
+                END AS "total_debits!",
+                CASE WHEN a.is_postable
+                     THEN b.total_credits
+                     ELSE COALESCE(SUM(cb.total_credits), 0)::bigint
+                END AS "total_credits!"
+            FROM ledger_accounts a
+            JOIN ledger_account_balances b ON b.account_id = a.id
+            LEFT JOIN ledger_accounts c ON c.parent_account_id = a.id
+            LEFT JOIN ledger_account_balances cb ON cb.account_id = c.id
+            GROUP BY a.id, b.account_id
+            ORDER BY a.code
+            "#
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        rows.into_iter()
+            .map(|r| {
+                let normal = EntryDirection::from_str(&r.normal_balance)
+                    .map_err(|_| RepositoryError::InvalidDataFormat)?;
+                let balance = signed_balance(normal, r.total_debits, r.total_credits)
+                    .map_err(|_| RepositoryError::NumericOverflow)?;
+
+                Ok(AccountBalanceView {
+                    id: r.id,
+                    code: r.code,
+                    name: r.name,
+                    account_type: r.account_type,
+                    normal_balance: r.normal_balance,
+                    currency: r.currency,
+                    owner_type: r.owner_type,
+                    owner_id: r.owner_id,
+                    parent_account_id: r.parent_account_id,
+                    is_postable: r.is_postable,
+                    total_debits: r.total_debits,
+                    total_credits: r.total_credits,
+                    balance,
+                })
+            })
+            .collect()
+    }
+
+    /// All journals raised from one source record (a payment id, a settlement id, ...),
+    /// oldest first, each with its entries in line order. Empty when nothing was posted.
+    pub async fn journals_for_source(
+        &self,
+        source_id: Uuid,
+    ) -> Result<Vec<JournalView>, RepositoryError> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT
+                j.id AS journal_id,
+                j.reference,
+                j.source_type,
+                j.event_type,
+                j.description,
+                j.currency,
+                j.status,
+                j.created_at,
+                j.posted_at,
+                e.line_number,
+                a.code AS account_code,
+                a.name AS account_name,
+                e.amount,
+                e.direction
+            FROM journals j
+            JOIN journal_entries e ON e.journal_id = j.id
+            JOIN ledger_accounts a ON a.id = e.account_id
+            WHERE j.source_id = $1
+            ORDER BY j.created_at, j.id, e.line_number
+            "#,
+            source_id
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let lines = rows
+            .into_iter()
+            .map(|r| JournalLine {
+                journal_id: r.journal_id,
+                reference: r.reference,
+                source_type: r.source_type,
+                event_type: r.event_type,
+                description: r.description,
+                currency: r.currency,
+                status: r.status,
+                created_at: r.created_at,
+                posted_at: r.posted_at,
+                line_number: r.line_number,
+                account_code: r.account_code,
+                account_name: r.account_name,
+                amount: r.amount,
+                direction: r.direction,
+            })
+            .collect();
+
+        Ok(group_journal_lines(lines))
     }
 }

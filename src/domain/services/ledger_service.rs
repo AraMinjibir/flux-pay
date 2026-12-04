@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use uuid::Uuid;
 
 use crate::{
@@ -8,13 +10,14 @@ use crate::{
             journal_posting_rule::{
                 PaymentCapturedInput, ProviderSettledInput, payment_captured, provider_settled,
             },
+            journal_view::JournalView,
             posting_plan::PostingPlan,
         },
         payment::provider::PaymentProvider,
         shared::money::Money,
     },
     infrastructure::repositories::postgress_ledger_repository::{
-        PostedJournal, PostgresLedgerRepository,
+        AccountBalanceView, PostedJournal, PostgresLedgerRepository,
     },
 };
 
@@ -39,14 +42,13 @@ pub struct ProviderSettled {
 }
 
 pub struct LedgerService {
-    repository: PostgresLedgerRepository,
+    repository: Arc<PostgresLedgerRepository>,
 }
 
 impl LedgerService {
-    pub fn new(repository: PostgresLedgerRepository) -> Self {
+    pub fn new(repository: Arc<PostgresLedgerRepository>) -> Self {
         Self { repository }
     }
-
     /// Idempotent per payment: recording the same payment twice returns the
     /// original journal with `replayed: true`.
     pub async fn record_payment_captured(
@@ -116,5 +118,20 @@ impl LedgerService {
 
         let plan = PostingPlan::from_draft(&draft)?;
         Ok(self.repository.post_journal(&draft, &plan).await?)
+    }
+    pub async fn journals_for_source(
+        &self,
+        source_id: Uuid,
+    ) -> Result<Vec<JournalView>, DomainError> {
+        self.repository
+            .journals_for_source(source_id)
+            .await
+            .map_err(Into::into)
+    }
+    pub async fn list_account_balances(&self) -> Result<Vec<AccountBalanceView>, DomainError> {
+        self.repository
+            .list_account_balances()
+            .await
+            .map_err(Into::into)
     }
 }

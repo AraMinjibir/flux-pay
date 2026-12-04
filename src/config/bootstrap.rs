@@ -13,7 +13,7 @@ use crate::{
         errors::domain_error::DomainError,
         payment::provider::PaymentProvider,
         services::{
-            idempotency_service_impl::IdempotencyServiceImpl,
+            idempotency_service_impl::IdempotencyServiceImpl, ledger_service::LedgerService,
             payment_service_impl::PaymentServiceImpl, refund_service::RefundService,
         },
     },
@@ -35,6 +35,7 @@ use crate::{
         repositories::{
             postgres_payment_repository::PostgresPaymentRepository,
             postgres_refund_repository::PostgresRefundRepository,
+            postgress_ledger_repository::PostgresLedgerRepository,
         },
     },
 };
@@ -155,17 +156,20 @@ pub async fn build_app_state() -> Result<AppState, DomainError> {
         orchestrator,
     ));
     let refund_repository = Arc::new(PostgresRefundRepository::new(pool.clone()));
-
+    let ledger_repo = Arc::new(PostgresLedgerRepository::new(pool.clone()));
     let refund_service = Arc::new(RefundService::new(
         payment_repository.clone(),
         refund_repository.clone(),
         redis_repository.clone(),
         provider_registry.clone(),
     ));
+    let ledger_service = Arc::new(LedgerService::new(ledger_repo.clone()));
+
     info!("FluxPay application state initialized");
     Ok(AppState {
         payment_service,
         refund_service,
+        ledger_service,
         payment_repository,
         provider_registry,
     })

@@ -28,7 +28,7 @@ use flux_pay::{
         },
         refund::refund::Refund,
         services::{
-            idempotency_service_impl::IdempotencyServiceImpl,
+            idempotency_service_impl::IdempotencyServiceImpl, ledger_service::LedgerService,
             payment_service_impl::PaymentServiceImpl, refund_service::RefundService,
         },
         shared::currency::Currency,
@@ -41,6 +41,7 @@ use flux_pay::{
         repositories::{
             postgres_payment_repository::PostgresPaymentRepository,
             postgres_refund_repository::PostgresRefundRepository,
+            postgress_ledger_repository::PostgresLedgerRepository,
         },
     },
 };
@@ -245,9 +246,12 @@ pub async fn build_test_app_state(
         redis_repository.clone(),
         registry.clone(),
     ));
+    let ledger_repo = Arc::new(PostgresLedgerRepository::new(pool.clone()));
+    let ledger_service = Arc::new(LedgerService::new(ledger_repo.clone()));
     AppState {
         payment_service,
         refund_service,
+        ledger_service,
         payment_repository,
         provider_registry: registry,
     }

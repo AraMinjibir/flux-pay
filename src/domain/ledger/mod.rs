@@ -9,5 +9,6 @@ pub mod journal_entry;
 pub mod journal_event_type;
 pub mod journal_posting_rule;
 pub mod journal_status;
+pub mod journal_view;
 pub mod owner_type;
 pub mod posting_plan;

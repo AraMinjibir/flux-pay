@@ -2,6 +2,7 @@ use actix_web::web::{self};
 
 use crate::api::{
     health_controller,
+    ledger_controller::{journals_for_source, list_account_balances, record_provider_settlement},
     payment_controller::{
         delete_payment, find_all_payments, find_payment_by_merchant, find_payment_by_method,
         find_payment_by_provider, find_payment_by_reference, find_payment_by_status,
@@ -40,5 +41,14 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                 web::scope("/refunds/{payment_id}").route("", web::post().to(send_refund_request)),
             )
             .route("", web::get().to(get_refund_by_id)),
+    );
+    cfg.route(
+        "/ledger/settlements",
+        web::post().to(record_provider_settlement),
+    )
+    .route("/ledger/accounts", web::get().to(list_account_balances))
+    .route(
+        "/ledger/sources/{source_id}/journals",
+        web::get().to(journals_for_source),
     );
 }
